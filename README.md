@@ -23,6 +23,12 @@ Download `LocationChanger.py`, then run this in the folder where you saved it:
 uv run --python 3.13 LocationChanger.py
 ```
 
+If the file is in your Downloads folder, just run this from anywhere:
+
+```
+uv run --python 3.13 ~/Downloads/LocationChanger.py
+```
+
 The app opens at http://localhost:8765. The first run takes a few minutes to install.
 
 ## Use
@@ -35,4 +41,3 @@ Plug in your iPhone, unlock it, tap Trust and press **Prepare iPhone**.
 Press **Reset** to go back to your real location. Press Control+C in Terminal to quit.
  
 Some apps and games ban accounts for fake locations.
-- 
