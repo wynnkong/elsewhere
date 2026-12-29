@@ -3,7 +3,7 @@ Free iPhone location changer for Mac that runs in your browser. Set any spot, or
 
 ## What you need
 
-A Mac, an iPhone (iOS 17.4 or later), a USB cable and an internet connection.
+A Mac, an iPhone (iOS 17.4 or later), a USB cable OR just an internet connection.
 
 ## Setup
 
