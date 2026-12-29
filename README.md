@@ -24,6 +24,7 @@ Keep the window that opens running. The first start takes a few minutes. Windows
 
 The page opens in your browser. Plug in your iPhone, unlock it and tap Trust. The first time, open **iPhone setup** and press **Prepare iPhone**.
 
+- **Search:** type a place and pick a result, or paste coordinates or a full Google Maps link.
 - **Spot:** tap the map, then press **Move here**.
 - **Route:** tap two or more points, pick a speed and press **Start route**.
 

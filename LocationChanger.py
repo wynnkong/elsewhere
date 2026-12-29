@@ -221,11 +221,13 @@ label.sw{display:flex;justify-content:space-between;align-items:center}
 .sw input:checked{background:#34c759}.sw input:checked:after{left:20px}
 .sub{color:var(--sub);font-size:13px}
 #msg{background:var(--fill);border-radius:12px;padding:10px 12px;font-size:13px;white-space:pre-wrap;max-height:18vh;overflow:auto}
+#results{gap:4px;max-height:40vh;overflow:auto}#results button{text-align:left;flex:0 0 auto}#results small{display:block;color:var(--sub);font-weight:400}
 details summary{cursor:pointer;color:var(--blue);font-size:13px}details .col{margin-top:10px}
 </style>
 <div id="panel">
 <h1>Elsewhere</h1>
-<input id="q" type="search" placeholder="Search a place or lat, lon">
+<input id="q" type="search" placeholder="Search, or paste a Google Maps link" autocomplete="off">
+<div id="results" class="col" hidden></div>
 <div class="seg" id="tabs"><button class="on" data-v="spot">Spot</button><button data-v="route">Route</button></div>
 <div class="col" id="spot">
  <div class="sub">Tap the map to choose a spot.</div>
@@ -266,11 +268,28 @@ seg('speed',v=>{speed=+v;$('kmh').value=''});
 function pick(ll){pin?pin.setLatLng(ll):pin=L.marker(ll).addTo(map);say('Selected '+ll.lat.toFixed(5)+', '+ll.lng.toFixed(5))}
 function draw(){line.setLatLngs(points);say(points.length+' route point(s)')}
 map.on('click',e=>{const ll=e.latlng.wrap();if(mode==='route'){points.push(ll);draw()}else pick(ll)});
-$('q').onkeydown=async e=>{if(e.key!=='Enter')return;const v=$('q').value.trim();if(!v)return;
- const m=v.match(/^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/);let ll;
- try{if(m)ll=L.latLng(+m[1],+m[2]);else{const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(v))).json();
-  if(!r.length){say('Place not found.');return}ll=L.latLng(+r[0].lat,+r[0].lon)}}catch(x){say('Search failed. Try again.');return}
- map.setView(ll,16);if(mode==='spot')pick(ll)};
+// Coordinates, or the ones inside a full Google Maps link (the place itself first, then the view).
+function coords(v){const n='(-?\\d+(?:\\.\\d+)?)';let t=v;try{t=decodeURIComponent(v)}catch(x){}
+ const m=t.match(new RegExp('!3d'+n+'!4d'+n))||t.match(new RegExp('[?&](?:q|query|ll|destination)='+n+',\\s*'+n))||t.match(new RegExp('@'+n+','+n))||t.match(new RegExp('^\\s*'+n+'\\s*,\\s*'+n+'\\s*$'));
+ if(!m||Math.abs(+m[1])>90||Math.abs(+m[2])>180)return null;return L.latLng(+m[1],+m[2])}
+function hide(){$('results').hidden=true;$('results').replaceChildren()}
+function choose(ll,name){hide();map.setView(ll,17);if(mode==='route'){points.push(ll);draw()}else{pick(ll);if(name)say('Selected '+name+'\n'+ll.lat.toFixed(6)+', '+ll.lng.toFixed(6))}}
+let timer,asked=0;
+async function search(v){const id=++asked,c=map.getCenter();
+ try{const r=await(await fetch('https://photon.komoot.io/api/?limit=6&lat='+c.lat+'&lon='+c.lng+'&q='+encodeURIComponent(v))).json();
+  if(id!==asked)return;hide();
+  if(!r.features.length){say('No places found. Try pasting a Google Maps link.');return}
+  for(const f of r.features){const p=f.properties,[lon,lat]=f.geometry.coordinates,name=p.name||[p.housenumber,p.street].filter(Boolean).join(' ')||v;
+   const b=document.createElement('button'),sm=document.createElement('small');b.textContent=name;
+   sm.textContent=[p.street,p.district,p.city,p.country].filter(Boolean).join(', ');b.append(sm);
+   b.onclick=()=>choose(L.latLng(lat,lon),name);$('results').append(b)}
+  $('results').hidden=false}catch(x){if(id===asked)say('Search failed. Try again.')}}
+$('q').oninput=()=>{clearTimeout(timer);asked++;const v=$('q').value.trim();
+ const ll=coords(v);if(ll){choose(ll);return}
+ if(/^https?:/i.test(v)){hide();say('That link has no coordinates. Open it, then copy the full link from the address bar.');return}
+ if(v.length<3){hide();return}
+ timer=setTimeout(()=>search(v),400)};
+$('q').onkeydown=e=>{if(e.key!=='Enter')return;const first=$('results').querySelector('button');if(first)first.click();else if($('q').value.trim())$('q').oninput()};
 async function send(name,data){const bs=document.querySelectorAll('button');bs.forEach(b=>b.disabled=true);
  say('Working… connecting can take a minute.');
  try{const r=await(await fetch('/'+name,{method:'POST',headers:{'X-App':'1'},body:JSON.stringify(data||{})})).json();say(r.message)}
