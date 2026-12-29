@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Location Changer: pick a spot on a map and send it to an iPhone over USB."""
+"""Location Changer: pick a spot on a map and send it to an iPhone over USB (Mac or Windows)."""
 import datetime, json, math, os, subprocess, sys, threading, time, venv, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOME = os.path.expanduser("~/.location-changer")
-PY = os.path.join(HOME, "venv", "bin", "python")
+PY = os.path.join(HOME, "venv", *(("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")))
 PORT = 8765
 proc, log, lock = None, [], threading.Lock()
 route = {"pts": [], "i": 0, "t0": None, "delay": 5.0}  # one point per second
@@ -155,6 +155,14 @@ def action(name, data):
         if not ok and "already" not in out.lower():
             return False, out
         return True, "iPhone is ready. Tap the map, then press Change location."
+    if name == "wifi":
+        ok, out = run("lockdown", "wifi-connections", "on", timeout=60)
+        return ok, "Wi-Fi is on. Keep both on the same network, then you can unplug." if ok else out
+    if name == "quit":
+        route.update(pts=[], i=0, t0=None)
+        stop_holder()
+        threading.Timer(0.5, server.shutdown).start()
+        return True, "Elsewhere has quit. You can close this tab."
     if name == "set":
         lat, lon = float(data["lat"]), float(data["lon"])
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -183,33 +191,63 @@ def action(name, data):
     return False, "Unknown action."
 
 
-PAGE = """<!doctype html><meta charset="utf-8"><title>Location Changer</title>
+PAGE = r"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Elsewhere</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <style>
-body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f}
+:root{--bg:rgba(250,250,252,.82);--fill:rgba(120,120,128,.14);--text:#1d1d1f;--sub:#6e6e73;--blue:#007aff;--seg:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:rgba(30,30,32,.82);--fill:rgba(120,120,128,.28);--text:#f5f5f7;--sub:#a1a1a6;--blue:#0a84ff;--seg:#636366}}
+*{box-sizing:border-box}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:var(--text)}
 #map{position:fixed;inset:0}
-#panel{position:fixed;z-index:1000;top:14px;left:14px;width:340px;max-height:calc(100vh - 56px);overflow:auto;padding:8px;
- background:rgba(255,255,255,.86);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-radius:18px;box-shadow:0 10px 35px rgba(0,0,0,.18)}
-.row{display:flex;gap:8px;padding:6px;flex-wrap:wrap;align-items:center}
-button,input,select{font:inherit;padding:8px 12px;border-radius:10px;border:0;background:#eeeef0;color:inherit}
-button{cursor:pointer}button:hover{filter:brightness(.95)}button:disabled{opacity:.4}
-#go,#play{background:#0a7aff;color:#fff;font-weight:600}
-#q{flex:1 0 100%;box-sizing:border-box;order:-1}#saved{flex:1;min-width:0}#msg{padding:8px 10px;white-space:pre-wrap;color:#555;max-height:20vh;overflow:auto}
+#panel{position:fixed;z-index:1000;top:16px;left:16px;width:320px;max-height:calc(100vh - 32px);overflow:auto;padding:16px;
+ display:flex;flex-direction:column;gap:12px;background:var(--bg);backdrop-filter:saturate(180%) blur(24px);-webkit-backdrop-filter:saturate(180%) blur(24px);
+ border-radius:22px;box-shadow:0 12px 40px rgba(0,0,0,.2)}
+h1{margin:0;font-size:22px;letter-spacing:-.02em}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:12px;background:var(--fill);padding:10px 12px}
+button{cursor:pointer;font-weight:500}button:disabled{opacity:.4}
+.primary{background:var(--blue);color:#fff;font-weight:600;padding:13px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.col{display:flex;flex-direction:column;gap:10px}[hidden]{display:none!important}
+.seg{display:flex;padding:2px;gap:2px;background:var(--fill);border-radius:11px}
+.seg button{flex:1;background:none;padding:6px 2px;border-radius:9px;font-size:13px}
+.seg button.on{background:var(--seg);box-shadow:0 1px 4px rgba(0,0,0,.18)}
+label.sw{display:flex;justify-content:space-between;align-items:center}
+.sw input{appearance:none;-webkit-appearance:none;width:44px;height:26px;border-radius:13px;padding:0;position:relative;cursor:pointer;transition:.2s}
+.sw input:after{content:"";position:absolute;width:22px;height:22px;top:2px;left:2px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:.2s}
+.sw input:checked{background:#34c759}.sw input:checked:after{left:20px}
+.sub{color:var(--sub);font-size:13px}
+#msg{background:var(--fill);border-radius:12px;padding:10px 12px;font-size:13px;white-space:pre-wrap;max-height:18vh;overflow:auto}
+details summary{cursor:pointer;color:var(--blue);font-size:13px}details .col{margin-top:10px}
 </style>
-<div id="panel"><div class="row"><button id="prep">1. Prepare iPhone</button>
-<input id="q" placeholder="Search a place or type lat, lon, then press Enter">
-<button id="go">2. Change location</button><button id="reset">Reset</button></div>
-<div class="row"><button id="mode">Route mode: off</button>
-<select id="speed"><option value="5">Walk 5 km/h</option><option value="15">Bike 15 km/h</option><option value="40">Car 40 km/h</option><option value="90">Highway 90 km/h</option></select>
-<input id="kmh" type="number" min="1" max="1000" placeholder="km/h" style="width:70px">
-<label><input type="checkbox" id="roads"> Follow roads</label><label><input type="checkbox" id="rep"> Back and forth</label>
-<button id="play">Start route</button><button id="pause">Pause</button><button id="resume">Resume</button><button id="undo">Undo point</button><button id="clear">Clear route</button></div>
-<div class="row"><button id="save">Save spot</button><select id="saved"></select></div>
-<div id="msg">Plug in your iPhone, unlock it and tap Trust.</div></div><div id="map"></div>
+<div id="panel">
+<h1>Elsewhere</h1>
+<input id="q" type="search" placeholder="Search a place or lat, lon">
+<div class="seg" id="tabs"><button class="on" data-v="spot">Spot</button><button data-v="route">Route</button></div>
+<div class="col" id="spot">
+ <div class="sub">Tap the map to choose a spot.</div>
+ <button class="primary" id="go">Move here</button>
+ <div class="row"><select id="saved"></select><button id="save" style="flex:0 0 auto">Save</button></div>
+</div>
+<div class="col" id="route" hidden>
+ <div class="sub">Tap the map to add points, start first.</div>
+ <div class="seg" id="speed"><button class="on" data-v="5">Walk</button><button data-v="15">Bike</button><button data-v="40">Drive</button><button data-v="90">Highway</button></div>
+ <input id="kmh" type="number" min="1" max="1000" placeholder="Custom speed (km/h)">
+ <label class="sw">Follow roads<input type="checkbox" id="roads" checked></label>
+ <label class="sw">Back and forth<input type="checkbox" id="rep"></label>
+ <button class="primary" id="play">Start route</button>
+ <div class="row"><button id="pause">Pause</button><button id="resume">Resume</button></div>
+ <div class="row"><button id="undo">Undo point</button><button id="clear">Clear</button></div>
+</div>
+<button id="reset">Back to real location</button>
+<div id="msg">Plug in your iPhone, unlock it and tap Trust.</div>
+<details><summary>iPhone setup</summary><div class="col">
+ <button id="prep">Prepare iPhone</button><button id="wifi">Turn on Wi-Fi (cable needed once)</button><button id="quit">Quit Elsewhere</button></div></details>
+</div>
+<div id="map"></div>
 <script>
 const $=id=>document.getElementById(id);
 const map=L.map('map',{zoomControl:false}).setView([13.7563,100.5018],13);
@@ -219,41 +257,42 @@ const streets=window.maplibregl&&L.maplibreGL
  :L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
 const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri'});
 L.control.layers({'Streets':streets,'Satellite':satellite}).addTo(map);
-let pin;
-function pick(ll){pin?pin.setLatLng(ll):pin=L.marker(ll).addTo(map);$('msg').textContent='Selected '+ll.lat.toFixed(5)+', '+ll.lng.toFixed(5)}
-let routing=false,points=[],line=L.polyline([]).addTo(map),me;
-map.on('click',e=>{const ll=e.latlng.wrap();if(routing){points.push(ll);draw()}else pick(ll)});
-function draw(){line.setLatLngs(points);$('msg').textContent=points.length+' route point(s)'}
-$('mode').onclick=()=>{routing=!routing;$('mode').textContent='Route mode: '+(routing?'on':'off')};
+let mode='spot',speed=5,pin,me,points=[];
+const line=L.polyline([],{weight:5}).addTo(map);
+const say=t=>$('msg').textContent=t;
+function seg(id,fn){$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;[...$(id).children].forEach(c=>c.classList.toggle('on',c===b));fn(b.dataset.v)}}
+seg('tabs',v=>{mode=v;$('spot').hidden=v!=='spot';$('route').hidden=v!=='route'});
+seg('speed',v=>{speed=+v;$('kmh').value=''});
+function pick(ll){pin?pin.setLatLng(ll):pin=L.marker(ll).addTo(map);say('Selected '+ll.lat.toFixed(5)+', '+ll.lng.toFixed(5))}
+function draw(){line.setLatLngs(points);say(points.length+' route point(s)')}
+map.on('click',e=>{const ll=e.latlng.wrap();if(mode==='route'){points.push(ll);draw()}else pick(ll)});
+$('q').onkeydown=async e=>{if(e.key!=='Enter')return;const v=$('q').value.trim();if(!v)return;
+ const m=v.match(/^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/);let ll;
+ try{if(m)ll=L.latLng(+m[1],+m[2]);else{const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(v))).json();
+  if(!r.length){say('Place not found.');return}ll=L.latLng(+r[0].lat,+r[0].lon)}}catch(x){say('Search failed. Try again.');return}
+ map.setView(ll,16);if(mode==='spot')pick(ll)};
+async function send(name,data){const bs=document.querySelectorAll('button');bs.forEach(b=>b.disabled=true);
+ say('Working… connecting can take a minute.');
+ try{const r=await(await fetch('/'+name,{method:'POST',headers:{'X-App':'1'},body:JSON.stringify(data||{})})).json();say(r.message)}
+ catch(e){say('Elsewhere is not running. Open the app again.')}
+ bs.forEach(b=>b.disabled=false)}
+['prep:prepare','wifi:wifi','reset:reset','pause:pause','resume:resume','quit:quit'].forEach(x=>{const[i,n]=x.split(':');$(i).onclick=()=>send(n)});
+$('go').onclick=()=>{if(!pin){say('Tap the map first.');return}const p=pin.getLatLng();send('set',{lat:p.lat,lon:p.lng})};
 $('undo').onclick=()=>{points.pop();draw()};$('clear').onclick=()=>{points=[];draw()};
-$('speed').onchange=()=>$('kmh').value='';
-$('play').onclick=async()=>{if(points.length<2){$('msg').textContent='Turn Route mode on and tap at least two points.';return}
+$('play').onclick=async()=>{if(points.length<2){say('Tap at least two points on the map.');return}
  let path=points;
  if($('roads').checked){try{const u='https://router.project-osrm.org/route/v1/driving/'+points.map(p=>p.lng+','+p.lat).join(';')+'?overview=full&geometries=geojson';
    const r=await(await fetch(u)).json();path=r.routes[0].geometry.coordinates.map(c=>L.latLng(c[1],c[0]));line.setLatLngs(path)}
-  catch(e){$('msg').textContent='Could not find a road route. Untick Follow roads.';return}}
- send('play',{line:path.map(p=>[p.lat,p.lng]),kmh:+($('kmh').value||$('speed').value),repeat:$('rep').checked})};
-$('pause').onclick=()=>send('pause');$('resume').onclick=()=>send('resume');
+  catch(e){say('No road route found. Turn off Follow roads.');return}}
+ send('play',{line:path.map(p=>[p.lat,p.lng]),kmh:+($('kmh').value||speed),repeat:$('rep').checked})};
 let spots=[];try{spots=JSON.parse(localStorage.spots||'[]')}catch(e){}
 function list(){$('saved').replaceChildren(new Option('Saved spots',''),...spots.map((s,i)=>new Option(s.n,i)))}list();
-$('save').onclick=()=>{if(!pin){$('msg').textContent='Tap a spot first (Route mode off).';return}const n=prompt('Name this spot');if(!n)return;const p=pin.getLatLng();spots.push({n,lat:p.lat,lng:p.lng});try{localStorage.spots=JSON.stringify(spots)}catch(e){}list()};
+$('save').onclick=()=>{if(!pin){say('Tap a spot first.');return}const n=prompt('Name this spot');if(!n)return;const p=pin.getLatLng();spots.push({n,lat:p.lat,lng:p.lng});try{localStorage.spots=JSON.stringify(spots)}catch(e){}list()};
 $('saved').onchange=()=>{const s=spots[$('saved').value];if(s){const ll=L.latLng(s.lat,s.lng);map.setView(ll,16);pick(ll)}};
 setInterval(async()=>{try{const s=await(await fetch('/status')).json();
  if(!s.at){if(me){me.remove();me=null}return}
- me?me.setLatLng(s.at):me=L.circleMarker(s.at,{radius:8}).addTo(map);
+ me?me.setLatLng(s.at):me=L.circleMarker(s.at,{radius:8,color:'#fff',weight:3,fillColor:'#007aff',fillOpacity:1}).addTo(map);
  me.bindTooltip('about '+Math.round(100*s.done/Math.max(1,s.total))+'% of route')}catch(e){}},1000);
-$('q').onkeydown=async e=>{if(e.key!=='Enter')return;const v=$('q').value.trim();
- const m=v.match(/^(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)$/);let ll;
- if(m)ll=L.latLng(+m[1],+m[2]);else{const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(v))).json();
-  if(!r.length){$('msg').textContent='Place not found.';return}ll=L.latLng(+r[0].lat,+r[0].lon)}
- map.setView(ll,15);pick(ll)};
-async function send(name,data){const bs=document.querySelectorAll('button');bs.forEach(b=>b.disabled=true);
- $('msg').textContent='Working...';
- try{const r=await(await fetch('/'+name,{method:'POST',headers:{'X-App':'1'},body:JSON.stringify(data||{})})).json();$('msg').textContent=r.message}
- catch(e){$('msg').textContent='The app is not running. Start it again in Terminal.'}
- bs.forEach(b=>b.disabled=false)}
-$('prep').onclick=()=>send('prepare');$('reset').onclick=()=>send('reset');
-$('go').onclick=()=>{if(!pin){$('msg').textContent='Tap the map first.';return}const p=pin.getLatLng();send('set',{lat:p.lat,lon:p.lng})};
 </script>"""
 
 
