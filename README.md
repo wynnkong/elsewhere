@@ -1,6 +1,8 @@
 # elsewhere
 Free iPhone location changer for Mac and Windows that runs in your browser. Set any spot, or simulate walking, biking or driving from point A to B. More features coming soon.
 
+![Elsewhere showing a driving route across Singapore](images/route.png)
+
 ## What you need
 
 - A Mac or Windows PC, and an iPhone (iOS 17.4 or later)
